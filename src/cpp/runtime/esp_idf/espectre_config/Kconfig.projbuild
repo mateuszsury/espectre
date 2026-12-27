@@ -55,6 +55,15 @@ config ESPECTRE_CSI_TARGET_PPS
         managed traffic. Select the traffic generator mode separately; zero is not a
         disable sentinel.
 
+config ESPECTRE_SENSING_PEER_MACS
+    string "Extra devices measured during raw collection"
+    default ""
+    help
+        Comma-separated unicast MAC addresses of your own stationary Wi-Fi
+        devices on the access point's channel, at most 15. With the wifi_raw
+        generator and an automatic destination, raw collection visits the
+        access point and then each device in turn.
+
 config ESPECTRE_CSI_TRAFFIC_MULTICAST_GROUP
     string "External traffic multicast group"
     default "239.255.0.1"

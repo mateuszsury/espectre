@@ -16,6 +16,7 @@
 #include "esp_wifi.h"
 #include "csi_frame_identity.h"
 #include "traffic_generator_service.h"
+#include "sensing_links.h"
 #include "traffic_reply_tracker.h"
 #include "wifi_tx_rate.h"
 #include "sdkconfig.h"
@@ -740,6 +741,54 @@ void test_wifi_raw_targets_current_bssid_without_gateway_and_counts_sends(void) 
     active_generator = nullptr;
 }
 
+std::vector<std::vector<uint8_t>> rotated_frames;
+std::vector<uint8_t> rotated_links;
+
+void record_rotation(void) {
+    const auto *frame = g_esp_wifi_mock.raw_tx_frame;
+    rotated_frames.emplace_back(frame, frame + g_esp_wifi_mock.raw_tx_length);
+    rotated_links.push_back(sensing_links().current.load());
+    if (rotated_frames.size() == 4U) active_generator->stop();
+}
+
+void test_raw_collection_visits_ap_then_each_configured_device(void) {
+    TrafficGeneratorService manager;
+    active_generator = &manager;
+    rotated_frames.clear();
+    rotated_links.clear();
+    g_esp_wifi_mock.raw_tx_result = ESP_OK;
+    g_esp_wifi_mock.raw_tx_hook = record_rotation;
+    const uint8_t bssid[6] = {0x02, 0x11, 0x22, 0x33, 0x44, 0x55};
+    std::memcpy(g_esp_wifi_mock.current_ap_info.bssid, bssid, 6U);
+    sensing_links().rotate.store(true);
+    manager.init(100U, TrafficGeneratorMode::WIFI_RAW);
+    TEST_ASSERT_TRUE(manager.start(0U));
+    sensing_links().rotate.store(false);
+    g_esp_wifi_mock.raw_tx_hook = nullptr;
+    active_generator = nullptr;
+
+    TEST_ASSERT_EQUAL(4U, rotated_frames.size());
+    // The frame and the link reported with its ACK must always agree.
+    for (const auto &frame : rotated_frames) {
+        const size_t index = static_cast<size_t>(&frame - rotated_frames.data());
+        const uint8_t link = rotated_links[index];
+        TEST_ASSERT_EQUAL(link == 0U ? 24U : 26U, frame.size());
+        TEST_ASSERT_EQUAL_UINT8(link == 0U ? 0x01U : 0x00U, frame[1]);
+        const uint8_t peer[6] = {0x02, 0xaa, 0xbb, 0xcc, 0xdd, link};
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(link == 0U ? bssid : peer, frame.data() + 4U, 6U);
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(g_esp_wifi_mock.mac, frame.data() + 10U, 6U);
+        TEST_ASSERT_EQUAL((rotated_links[0] + index) % 3U, link);
+    }
+}
+
+void test_sensing_peer_list_rejects_any_invalid_entry(void) {
+    SensingPeerList peers{};
+    TEST_ASSERT_EQUAL(2U, parse_sensing_peers("02:aa:bb:cc:dd:01,02:aa:bb:cc:dd:02", peers));
+    TEST_ASSERT_EQUAL(0U, parse_sensing_peers("", peers));
+    TEST_ASSERT_EQUAL(0U, parse_sensing_peers("02:aa:bb:cc:dd:01,", peers));
+    TEST_ASSERT_EQUAL(0U, parse_sensing_peers("02:aa:bb:cc:dd:01,ff:ff:ff:ff:ff:ff", peers));
+}
+
 void test_wifi_raw_uses_ofdm_for_each_band_and_rejects_rate_configuration_failure(void) {
     TrafficGeneratorService manager;
     active_generator = &manager;
@@ -1256,6 +1305,8 @@ int process(void) {
     // SendErrorState tests
     RUN_TEST(test_send_error_state_initialization);
     RUN_TEST(test_wifi_raw_targets_current_bssid_without_gateway_and_counts_sends);
+    RUN_TEST(test_raw_collection_visits_ap_then_each_configured_device);
+    RUN_TEST(test_sensing_peer_list_rejects_any_invalid_entry);
     RUN_TEST(test_wifi_raw_uses_ofdm_for_each_band_and_rejects_rate_configuration_failure);
     RUN_TEST(test_raw_disconnect_during_rate_configuration_defers_the_worker);
     RUN_TEST(test_wifi_raw_requires_association_and_valid_station_identity);

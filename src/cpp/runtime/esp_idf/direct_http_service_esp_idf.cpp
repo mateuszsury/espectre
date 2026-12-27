@@ -1415,6 +1415,9 @@ bool EspIdfDirectHttpService::service_raw_stream_() {
     header.device_id = config.device_id;
     header.device_ticks_us = sample.metadata.captured_at_us;
     header.wifi_rx_ts_us = sample.metadata.wifi_rx_ts_us;
+    // Fork: the record has no link field. This one is unused and stays flagged
+    // as invalid, so standard V8 readers ignore it.
+    header.wifi_rx_start_ts_ns = sample.metadata.link;
     header.channel = sample.metadata.channel;
     header.rssi_dbm = sample.metadata.rssi_dbm;
     header.noise_floor_dbm = sample.metadata.noise_floor_dbm;

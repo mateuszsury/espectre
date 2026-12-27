@@ -15,6 +15,7 @@
 #include "esp_timer.h"
 #include "csi_frame_identity.h"
 #include "csi_phy_filter.h"
+#include "sensing_links.h"
 
 namespace espectre {
 
@@ -98,10 +99,13 @@ bool CsiPipeline::start_raw_capture(raw_csi_packet_callback_t callback, void *co
     raw_packet_context_ = context;
     raw_packet_callback_.store(callback, std::memory_order_release);
   }
+  // Only raw collection visits several devices; the detector needs one link.
+  sensing_links().rotate.store(true, std::memory_order_release);
   return true;
 }
 
 void CsiPipeline::stop_raw_capture() {
+  sensing_links().rotate.store(false, std::memory_order_release);
   {
     std::lock_guard<std::mutex> lock(raw_packet_lock_);
     raw_packet_callback_.store(nullptr, std::memory_order_release);
@@ -447,6 +451,7 @@ void CsiPipeline::capture_packet_callback_(void *context,
                                  ? RawCsiLtfType::LLTF
                                  : RawCsiLtfType::HT_LTF);
     packet.channel_width = RawCsiChannelWidth::MHZ_20;
+    packet.link = sensing_links().current.load(std::memory_order_acquire);
     (void) raw_callback(pipeline->raw_packet_context_, packet);
     return;
   }

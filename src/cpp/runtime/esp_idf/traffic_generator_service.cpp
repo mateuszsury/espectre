@@ -31,6 +31,7 @@
 #include "core/espectre_log.h"
 #include "csi_frame_identity.h"
 #include "runtime/mac_address_helpers.h"
+#include "sensing_links.h"
 #include "sdkconfig.h"
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
@@ -39,6 +40,10 @@
 #include "wifi_tx_rate.h"
 #if CONFIG_IDF_TARGET_ESP32C5
 #include "traffic_reply_tracker.h"
+#endif
+
+#ifndef CONFIG_ESPECTRE_SENSING_PEER_MACS
+#define CONFIG_ESPECTRE_SENSING_PEER_MACS ""
 #endif
 
 namespace espectre {
@@ -163,7 +168,16 @@ class IcmpTrafficProtocol final : public TrafficProtocol {
 
 class WifiRawTrafficProtocol final : public TrafficProtocol {
  public:
-  WifiRawTrafficProtocol(const uint8_t *frame, size_t length) : frame_(frame), length_(length) {}
+  WifiRawTrafficProtocol(const uint8_t *frame, size_t length) : frame_(frame), length_(length) {
+    if (length != TRAFFIC_NULL_DATA_FRAME_SIZE) return;  // An explicit peer keeps its own link.
+    SensingPeerList peers{};
+    const size_t count = parse_sensing_peers(CONFIG_ESPECTRE_SENSING_PEER_MACS, peers);
+    for (size_t index = 0U; index < count; ++index) {
+      if (build_null_data_frame(peers[index].data(), frame + 10U, peer_frames_[index].data(),
+                                peer_frames_[index].size(), true) == 0U) return;
+      ++peer_count_;
+    }
+  }
 
   const char *name() const override { return RUNTIME_TRAFFIC_GENERATOR_MODE_WIFI_RAW_NAME; }
   bool uses_socket() const override { return false; }
@@ -174,11 +188,19 @@ class WifiRawTrafficProtocol final : public TrafficProtocol {
   ssize_t send_packet(int sock, const sockaddr_in &destination) override {
     (void)sock;
     (void)destination;
+    SensingLinks &links = sensing_links();
+    next_link_ = links.rotate.load(std::memory_order_acquire) && next_link_ < peer_count_
+                     ? static_cast<uint8_t>(next_link_ + 1U)
+                     : 0U;
+    const uint8_t *frame = next_link_ == 0U ? frame_ : peer_frames_[next_link_ - 1U].data();
+    const size_t length = next_link_ == 0U ? length_ : TRAFFIC_NULL_DATA_PEER_FRAME_SIZE;
     // Arm before the send: the ACK callback can run before esp_wifi_80211_tx() returns.
     CsiAckCredit &ack_credit = csi_station_ack_credit();
+    ack_credit.clear();
+    links.current.store(next_link_, std::memory_order_release);
     ack_credit.arm(static_cast<uint32_t>(esp_timer_get_time()));
-    const esp_err_t err = esp_wifi_80211_tx(WIFI_IF_STA, frame_, length_, true);
-    if (err == ESP_OK) return length_;
+    const esp_err_t err = esp_wifi_80211_tx(WIFI_IF_STA, frame, length, true);
+    if (err == ESP_OK) return static_cast<ssize_t>(length);
     ack_credit.clear();
     // Preserve the shared pacing and memory-pressure backoff policy.
     errno = err == ESP_ERR_NO_MEM ? ENOMEM : EIO;
@@ -188,6 +210,9 @@ class WifiRawTrafficProtocol final : public TrafficProtocol {
  private:
   const uint8_t *frame_;
   size_t length_;
+  std::array<std::array<uint8_t, TRAFFIC_NULL_DATA_PEER_FRAME_SIZE>, SENSING_LINKS_MAX_PEERS> peer_frames_{};
+  uint8_t peer_count_{0U};
+  uint8_t next_link_{0U};
 };
 
 TrafficProtocol &select_traffic_protocol(TrafficGeneratorMode mode,
