@@ -409,6 +409,7 @@ typedef struct {
   int raw_tx_length;
   bool raw_tx_sys_seq;
   void (*raw_tx_hook)(void);
+  void (*raw_tx_done_cb)(const struct esp_80211_tx_info *info);
   uint8_t primary_channel;
   wifi_second_chan_t second_channel;
 
@@ -799,6 +800,15 @@ static inline esp_err_t esp_wifi_config_80211_tx(wifi_interface_t ifx, wifi_tx_r
   g_esp_wifi_mock.raw_rate_legacy = false;
   if (g_esp_wifi_mock.raw_rate_hook != nullptr) g_esp_wifi_mock.raw_rate_hook();
   return g_esp_wifi_mock.raw_rate_result;
+}
+
+typedef enum { WIFI_SEND_SUCCESS = 0, WIFI_SEND_FAIL } wifi_tx_status_t;
+typedef struct esp_80211_tx_info { wifi_tx_status_t tx_status; } esp_80211_tx_info_t;
+typedef void (*esp_wifi_80211_tx_done_cb_t)(const esp_80211_tx_info_t *info);
+
+static inline esp_err_t esp_wifi_register_80211_tx_cb(esp_wifi_80211_tx_done_cb_t cb) {
+  g_esp_wifi_mock.raw_tx_done_cb = cb;
+  return ESP_OK;
 }
 
 static inline esp_err_t esp_wifi_80211_tx(wifi_interface_t ifx, const void *buffer,

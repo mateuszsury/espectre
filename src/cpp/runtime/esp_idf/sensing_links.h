@@ -28,6 +28,30 @@ struct SensingLinks {
   std::atomic<bool> rotate{false};
   /** Link of the frame sent last: 0 is the AP. */
   std::atomic<uint8_t> current{0U};
+  /** Frames handed to the driver, and frames whose outcome it has reported. */
+  std::atomic<uint32_t> sent{0U};
+  std::atomic<uint32_t> done{0U};
+  /** Outcomes, newest in bit 0: set when the addressed device acknowledged. */
+  std::atomic<uint32_t> outcomes{0U};
+
+  /** Driver callback; outcomes arrive in send order, from one task. */
+  void report(bool acknowledged) {
+    outcomes.store((outcomes.load(std::memory_order_relaxed) << 1U) | (acknowledged ? 1U : 0U),
+                   std::memory_order_relaxed);
+    done.fetch_add(1U, std::memory_order_release);
+  }
+
+  /**
+   * State stored with a CSI record: link (4 bits), sent (16), done (16), and
+   * the last 28 outcomes. An ACK can also answer the station's own IP traffic,
+   * so a later record tells the host whether this frame was really delivered.
+   */
+  uint64_t snapshot() const {
+    return static_cast<uint64_t>(current.load(std::memory_order_acquire) & 0x0FU) |
+           (static_cast<uint64_t>(sent.load(std::memory_order_acquire) & 0xFFFFU) << 4U) |
+           (static_cast<uint64_t>(done.load(std::memory_order_acquire) & 0xFFFFU) << 20U) |
+           (static_cast<uint64_t>(outcomes.load(std::memory_order_relaxed) & 0x0FFFFFFFU) << 36U);
+  }
 };
 
 inline SensingLinks &sensing_links() {

@@ -748,6 +748,9 @@ void record_rotation(void) {
     const auto *frame = g_esp_wifi_mock.raw_tx_frame;
     rotated_frames.emplace_back(frame, frame + g_esp_wifi_mock.raw_tx_length);
     rotated_links.push_back(sensing_links().current.load());
+    // Every frame but the second is acknowledged.
+    const esp_80211_tx_info_t info{rotated_frames.size() == 2U ? WIFI_SEND_FAIL : WIFI_SEND_SUCCESS};
+    g_esp_wifi_mock.raw_tx_done_cb(&info);
     if (rotated_frames.size() == 4U) active_generator->stop();
 }
 
@@ -761,6 +764,8 @@ void test_raw_collection_visits_ap_then_each_configured_device(void) {
     const uint8_t bssid[6] = {0x02, 0x11, 0x22, 0x33, 0x44, 0x55};
     std::memcpy(g_esp_wifi_mock.current_ap_info.bssid, bssid, 6U);
     sensing_links().rotate.store(true);
+    const uint32_t sent = sensing_links().sent.load();
+    const uint32_t done = sensing_links().done.load();
     manager.init(100U, TrafficGeneratorMode::WIFI_RAW);
     TEST_ASSERT_TRUE(manager.start(0U));
     sensing_links().rotate.store(false);
@@ -768,6 +773,11 @@ void test_raw_collection_visits_ap_then_each_configured_device(void) {
     active_generator = nullptr;
 
     TEST_ASSERT_EQUAL(4U, rotated_frames.size());
+    const uint64_t state = sensing_links().snapshot();
+    TEST_ASSERT_EQUAL(rotated_links.back(), state & 0x0FU);
+    TEST_ASSERT_EQUAL((sent + 4U) & 0xFFFFU, (state >> 4U) & 0xFFFFU);
+    TEST_ASSERT_EQUAL((done + 4U) & 0xFFFFU, (state >> 20U) & 0xFFFFU);
+    TEST_ASSERT_EQUAL(0b1011U, (state >> 36U) & 0x0FU);
     // The frame and the link reported with its ACK must always agree.
     for (const auto &frame : rotated_frames) {
         const size_t index = static_cast<size_t>(&frame - rotated_frames.data());

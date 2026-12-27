@@ -451,7 +451,7 @@ void CsiPipeline::capture_packet_callback_(void *context,
                                  ? RawCsiLtfType::LLTF
                                  : RawCsiLtfType::HT_LTF);
     packet.channel_width = RawCsiChannelWidth::MHZ_20;
-    packet.link = sensing_links().current.load(std::memory_order_acquire);
+    packet.link_state = sensing_links().snapshot();
     (void) raw_callback(pipeline->raw_packet_context_, packet);
     return;
   }

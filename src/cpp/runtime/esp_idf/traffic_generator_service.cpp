@@ -198,10 +198,12 @@ class WifiRawTrafficProtocol final : public TrafficProtocol {
     CsiAckCredit &ack_credit = csi_station_ack_credit();
     ack_credit.clear();
     links.current.store(next_link_, std::memory_order_release);
+    links.sent.fetch_add(1U, std::memory_order_acq_rel);  // The outcome can arrive before the send returns.
     ack_credit.arm(static_cast<uint32_t>(esp_timer_get_time()));
     const esp_err_t err = esp_wifi_80211_tx(WIFI_IF_STA, frame, length, true);
     if (err == ESP_OK) return static_cast<ssize_t>(length);
     ack_credit.clear();
+    links.sent.fetch_sub(1U, std::memory_order_acq_rel);
     // Preserve the shared pacing and memory-pressure backoff policy.
     errno = err == ESP_ERR_NO_MEM ? ENOMEM : EIO;
     return -1;
@@ -542,6 +544,11 @@ bool TrafficGeneratorService::launch_(uint32_t target_addr) {
     const esp_err_t rate_err = apply_raw_tx_rate(ap, direct_peer);
     if (defer_if_disconnected()) return true;
     if (rate_err != ESP_OK) return false;
+    if (esp_wifi_register_80211_tx_cb([](const esp_80211_tx_info_t *info) {
+          if (info != nullptr) sensing_links().report(info->tx_status == WIFI_SEND_SUCCESS);
+        }) != ESP_OK) {
+      ESPECTRE_LOGW(TAG, "Delivery outcomes are unavailable; sensing links cannot be verified");
+    }
     const uint8_t *destination = null_data_frame_ + 4U;
     ESPECTRE_LOGI(TAG, "Raw destination %02x:%02x:%02x:%02x:%02x:%02x (%s)",
                   destination[0], destination[1], destination[2], destination[3],

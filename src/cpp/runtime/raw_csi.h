@@ -77,8 +77,8 @@ struct RawCsiPacketView {
   RawCsiLtfType ltf_type{RawCsiLtfType::UNKNOWN};
   /** Always 20 MHz from the built-in pipeline. */
   RawCsiChannelWidth channel_width{RawCsiChannelWidth::UNKNOWN};
-  /** Sensing link: 0 for the access point, 1..15 for configured devices. */
-  uint8_t link{0U};
+  /** `SensingLinks::snapshot()`: the measured link and its delivery outcomes. */
+  uint64_t link_state{0U};
 };
 
 /**
